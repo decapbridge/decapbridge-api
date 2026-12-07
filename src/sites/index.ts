@@ -401,34 +401,18 @@ const endpoint: EndpointConfig = (router, ctx) => {
     let stage = 'validate-input';
 
     try {
-      const { email, first_name, last_name, avatar } = req.body;
-      if (!email) {
+      const { email, first_name, last_name } = req.body ?? {};
+      const optionalString = (value: unknown) => value === undefined || value === null || typeof value === 'string';
+      if (typeof email !== 'string' || !email) {
         throw new InvalidPayloadError({ reason: 'Missing "email" field in body' });
       }
-
-      stage = 'resolve-invited-user';
-      let invitedUser = await fetchUserByEmail(users, email);
-
-      if (!invitedUser) {
-        await users.createOne({
-          email: email.toLowerCase(),
-          first_name,
-          last_name,
-          avatar,
-        });
+      if (!optionalString(first_name) || !optionalString(last_name)) {
+        throw new InvalidPayloadError({ reason: '"first_name" and "last_name" must be strings' });
       }
 
-      invitedUser = await fetchUserByEmail(users, email);
-      if (!invitedUser) {
-        throw new Error('Could not create user.');
-      }
-
-      const maybeUserId = (req as any).accountability?.user;
-      if (invitedUser.id === maybeUserId) {
-        throw new InvalidPayloadError({ reason: 'Cannot invite yourself' });
-      }
-
+      // Before any write: the users service below runs without accountability.
       stage = 'authorize-caller';
+      const maybeUserId = (req as any).accountability?.user;
       const site = await sites.readOne(siteId);
       if (!site) {
         throw new InvalidPayloadError({ reason: 'Site does not exist' });
@@ -449,6 +433,26 @@ const endpoint: EndpointConfig = (router, ctx) => {
       }
       if (!isOwner && !isAdmin) {
         throw new InvalidPayloadError({ reason: 'Only the site owner or an admin can invite collaborators' });
+      }
+
+      stage = 'resolve-invited-user';
+      let invitedUser = await fetchUserByEmail(users, email);
+
+      if (!invitedUser) {
+        await users.createOne({
+          email: email.toLowerCase(),
+          first_name,
+          last_name,
+        });
+      }
+
+      invitedUser = await fetchUserByEmail(users, email);
+      if (!invitedUser) {
+        throw new Error('Could not create user.');
+      }
+
+      if (invitedUser.id === maybeUserId) {
+        throw new InvalidPayloadError({ reason: 'Cannot invite yourself' });
       }
 
       const [maybeAlreadyInvited] = await collaborators.readByQuery({

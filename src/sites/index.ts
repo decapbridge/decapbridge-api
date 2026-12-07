@@ -21,7 +21,7 @@ const FREE_COLLABORATORS_LIMIT = 10;
 
 // Stored invite_token:
 // - `sha256:<hex>`: emailed, so its bearer controls the invited mailbox.
-// - raw: the email failed, so the inviter shares the link by hand.
+// - raw: no mail server, so the inviter shares the link by hand.
 const INVITE_HASH_PREFIX = 'sha256:';
 const SET_PASSWORD_TOKEN_TTL = '1h';
 
@@ -480,11 +480,12 @@ const endpoint: EndpointConfig = (router, ctx) => {
 
       stage = 'create-collaborator';
       const token = crypto.randomBytes(32).toString('hex');
+      const emailConfigured = Boolean(ctx.env['EMAIL_FROM']);
 
-      const collaboratorId = await collaborators.createOne({
+      await collaborators.createOne({
         sites_id: site['id'],
         directus_users_id: invitedUser['id'],
-        invite_token: INVITE_HASH_PREFIX + sha256Hex(token),
+        invite_token: emailConfigured ? INVITE_HASH_PREFIX + sha256Hex(token) : token,
       });
       const queryParams = {
         user_id: invitedUser['id'],
@@ -510,7 +511,7 @@ const endpoint: EndpointConfig = (router, ctx) => {
       }
 
       let emailSent = false;
-      if (ctx.env['EMAIL_FROM']) {
+      if (emailConfigured) {
         try {
           await mail.send({
             to: invitedUser['email']!,
@@ -528,15 +529,9 @@ const endpoint: EndpointConfig = (router, ctx) => {
         ctx.logger.debug('Email not configured (EMAIL_FROM not set), skipping invitation email');
       }
 
-      // Email failed: store raw so the inviter can copy the link.
-      if (!emailSent) {
-        await collaborators.updateOne(collaboratorId, { invite_token: token });
-      }
-
       return res.json({
         success: true,
         emailSent,
-        ...(emailSent ? {} : { token }),
       });
     } catch (error) {
       return sendError(res, error, { route: 'invite', siteId, stage });

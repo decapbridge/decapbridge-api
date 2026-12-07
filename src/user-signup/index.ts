@@ -3,6 +3,7 @@ import type { RolesService, UsersService, FilesService } from '@directus/api/ser
 import type { User } from '@directus/types';
 
 const SSO_AVATAR_TIMEOUT_MS = 3000;
+const SELF_SIGNUP_FIELDS = ['email', 'password', 'first_name', 'last_name', 'avatar'];
 
 type SsoFilterMeta = {
   provider?: string;
@@ -68,16 +69,25 @@ const hook: HookConfig = async ({ filter, action }, ctx) => {
   const adminEmail = ctx.env['ADMIN_EMAIL'];
   const userRoleId = userRole?.['id'];
   if (userRoleId) {
-    filter('users.create', (payload: any) => {
-      if (payload.email !== adminEmail) {
-        return {
-          ...payload,
-          role: userRoleId,
-          // Allow SSO for all users based on their email
-          external_identifier: payload.email,
-        };
+    filter('users.create', (payload: any, _meta: any, context: any) => {
+      // Non-admin API callers, public signup included, choose only these fields.
+      const accountability = context?.accountability;
+      const isUntrustedCaller = Boolean(accountability) && !accountability.admin;
+      if (isUntrustedCaller) {
+        payload = Object.fromEntries(
+          Object.entries(payload).filter(([key]) => SELF_SIGNUP_FIELDS.includes(key)),
+        );
       }
-      return payload;
+      // Bootstrap admin: created without a caller, keeps the role Directus assigns.
+      if (payload.email === adminEmail && !isUntrustedCaller) {
+        return payload;
+      }
+      return {
+        ...payload,
+        role: userRoleId,
+        // Allow SSO for all users based on their email
+        external_identifier: payload.email,
+      };
     });
   }
 

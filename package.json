@@ -56,6 +56,11 @@
       },
       {
         "type": "hook",
+        "name": "request-guards",
+        "source": "src/request-guards/index.ts"
+      },
+      {
+        "type": "hook",
         "name": "stripe-raw-webhook",
         "source": "src/stripe/raw-webhook.ts"
       },

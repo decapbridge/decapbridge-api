@@ -19,6 +19,24 @@ import { parse, stringify } from 'qs';
 
 const FREE_COLLABORATORS_LIMIT = 10;
 
+// Stored invite_token:
+// - `sha256:<hex>`: emailed, so its bearer controls the invited mailbox.
+// - raw: the email failed, so the inviter shares the link by hand.
+const INVITE_HASH_PREFIX = 'sha256:';
+const SET_PASSWORD_TOKEN_TTL = '1h';
+
+const sha256Hex = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+const safeEqual = (a: string, b: string) => {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+};
+const inviteTokenMatches = (stored: unknown, presented: string): boolean => {
+  if (typeof stored !== 'string' || !stored) return false;
+  if (stored.startsWith(INVITE_HASH_PREFIX)) return safeEqual(stored, INVITE_HASH_PREFIX + sha256Hex(presented));
+  return safeEqual(stored, presented);
+};
+
 const fetchUserByEmail = async (users: UsersService, userEmail: string): Promise<User | undefined> => {
   const results = await users.readByQuery({
     filter: {
@@ -461,13 +479,12 @@ const endpoint: EndpointConfig = (router, ctx) => {
       }
 
       stage = 'create-collaborator';
-      const payload = { email: invitedUser.email, scope: 'password-reset', hash: getSimpleHash('null') };
-      const token = jwt.sign(payload, getSecret(), { expiresIn: '30d', issuer: 'directus' });
+      const token = crypto.randomBytes(32).toString('hex');
 
-      await collaborators.createOne({
+      const collaboratorId = await collaborators.createOne({
         sites_id: site['id'],
         directus_users_id: invitedUser['id'],
-        invite_token: token,
+        invite_token: INVITE_HASH_PREFIX + sha256Hex(token),
       });
       const queryParams = {
         user_id: invitedUser['id'],
@@ -511,10 +528,15 @@ const endpoint: EndpointConfig = (router, ctx) => {
         ctx.logger.debug('Email not configured (EMAIL_FROM not set), skipping invitation email');
       }
 
+      // Email failed: store raw so the inviter can copy the link.
+      if (!emailSent) {
+        await collaborators.updateOne(collaboratorId, { invite_token: token });
+      }
+
       return res.json({
         success: true,
-        token,
         emailSent,
+        ...(emailSent ? {} : { token }),
       });
     } catch (error) {
       return sendError(res, error, { route: 'invite', siteId, stage });
@@ -557,7 +579,8 @@ const endpoint: EndpointConfig = (router, ctx) => {
           directus_users_id: { _eq: userId },
         },
       });
-      if (!collaboratorRecord || collaboratorRecord['invite_token'] !== token) {
+      const storedInviteToken = collaboratorRecord?.['invite_token'];
+      if (!collaboratorRecord || !inviteTokenMatches(storedInviteToken, token)) {
         throw new InvalidPayloadError({ reason: 'Invalid or expired invite token' });
       }
       await collaborators.updateOne(collaboratorRecord['id'], { invite_token: null });
@@ -569,8 +592,31 @@ const endpoint: EndpointConfig = (router, ctx) => {
 
       if (isFirstLogin || needsToSetPassword) {
         const { project_url } = await settings.readSingleton({});
+
+        // Set-password from an invite needs an emailed link or a never-used account;
+        // everyone else gets the reset email.
+        stage = 'authorize-set-password';
+        const deliveredByEmail = String(storedInviteToken).startsWith(INVITE_HASH_PREFIX);
+        let canSetPassword = deliveredByEmail;
+        if (!canSetPassword && user.provider === 'default' && !user.last_access) {
+          const [ownedSite] = await sites.readByQuery({ filter: { user_created: { _eq: userId } }, limit: 1 });
+          const [otherMembership] = await collaborators.readByQuery({
+            filter: { directus_users_id: { _eq: userId }, sites_id: { _neq: site['id'] } },
+            limit: 1,
+          });
+          canSetPassword = !ownedSite && !otherMembership;
+        }
+        if (!canSetPassword) {
+          return res.redirect(`${project_url}/auth/password/forgot?email=${encodeURIComponent(user.email!)}`);
+        }
+
+        const setPasswordToken = jwt.sign(
+          { email: user.email, scope: 'password-reset', hash: getSimpleHash('' + user.password) },
+          getSecret(),
+          { expiresIn: SET_PASSWORD_TOKEN_TTL, issuer: 'directus' },
+        );
         const queryParams: any = {
-          token,
+          token: setPasswordToken,
           site_id: site['id'],
           site_name: site['name'] || site['repo'].split('/')[1],
           redirect_uri: redirectUrl,

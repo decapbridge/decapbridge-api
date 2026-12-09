@@ -6,10 +6,11 @@ import type {
   MailService,
   SettingsService,
 } from '@directus/api/services/index';
-import { isDirectusError, InvalidPayloadError, InvalidTokenError, InvalidCredentialsError } from '@directus/errors';
+import { isDirectusError, ForbiddenError, InvalidPayloadError, InvalidTokenError, InvalidCredentialsError } from '@directus/errors';
 import { DEFAULT_AUTH_PROVIDER } from '@directus/api/constants';
-import type { Item, LoginResult, User } from '@directus/types';
+import type { Item, User } from '@directus/types';
 import { getSecret } from '@directus/api/utils/get-secret';
+import { getMilliseconds } from '@directus/api/utils/get-milliseconds';
 import { verifyAccessJWT } from '@directus/api/utils/jwt';
 import isDirectusJWT from '@directus/api/utils/is-directus-jwt';
 import { getSimpleHash } from '@directus/utils';
@@ -24,6 +25,9 @@ const FREE_COLLABORATORS_LIMIT = 10;
 // - raw: no mail server, so the inviter shares the link by hand.
 const INVITE_HASH_PREFIX = 'sha256:';
 const SET_PASSWORD_TOKEN_TTL = '1h';
+
+// The issuer keeps a CMS code from passing as a Directus access token.
+const CMS_CODE_ISSUER = 'decapbridge-cms-code';
 
 const sha256Hex = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 const safeEqual = (a: string, b: string) => {
@@ -130,6 +134,33 @@ const endpoint: EndpointConfig = (router, ctx) => {
     return res.redirect(redirectUrl);
   };
 
+  const isSiteMember = async (site: Item, userId: string) =>
+    site['user_created'] === userId ||
+    Boolean(
+      await ctx.database('sites_directus_users').where({ sites_id: site['id'], directus_users_id: userId }).first(),
+    );
+
+  router.post('/:siteId/code', async (req, res) => {
+    const schema = await ctx.getSchema();
+    const sites = new (ctx.services.ItemsService as typeof ItemsService)('sites', { schema });
+    const siteId = req.params['siteId'];
+
+    try {
+      const userId = (req as any).accountability?.user;
+      if (!userId || !(await isSiteMember(await sites.readOne(siteId), userId))) {
+        throw new ForbiddenError();
+      }
+      const code = jwt.sign({ site: siteId }, getSecret(), {
+        subject: userId,
+        expiresIn: '60s',
+        issuer: CMS_CODE_ISSUER,
+      });
+      return res.json({ code });
+    } catch (error) {
+      return sendError(res, error, { route: 'code', siteId });
+    }
+  });
+
   router.post('/:siteId/token', async (req, res) => {
     const schema = await ctx.getSchema();
     const auth = new (ctx.services.AuthenticationService as typeof AuthenticationService)({ schema });
@@ -155,13 +186,20 @@ const endpoint: EndpointConfig = (router, ctx) => {
 
       let user: User;
       if (body.code) {
-        stage = 'resolve-session';
-        const record = await ctx.database.select('user').from('directus_sessions').where('token', body.code).first();
-        if (!record?.user) {
-          ctx.logger.debug({ siteId }, 'No active session matches the provided code');
+        stage = 'verify-code';
+        let claims: jwt.JwtPayload;
+        try {
+          claims = jwt.verify(body.code, getSecret(), { issuer: CMS_CODE_ISSUER }) as jwt.JwtPayload;
+        } catch {
           throw new InvalidCredentialsError();
         }
-        user = (await users.readOne(record.user)) as User;
+        if (claims['site'] !== site['id'] || !claims.sub) {
+          throw new InvalidCredentialsError();
+        }
+        user = (await users.readOne(claims.sub)) as User;
+        if (user.status !== 'active') {
+          throw new InvalidCredentialsError();
+        }
       } else if (body.username && body.password) {
         const [maybeUser] = (await users.readByQuery({
           filter: {
@@ -174,6 +212,8 @@ const endpoint: EndpointConfig = (router, ctx) => {
           throw new InvalidPayloadError({ reason: 'User does not exist' });
         }
         user = maybeUser;
+        stage = 'login';
+        await auth.login(DEFAULT_AUTH_PROVIDER, { email: body.username, password: body.password });
       } else {
         throw new InvalidPayloadError({ reason: 'Missing "username", "password" or "code" field.' });
       }
@@ -188,49 +228,38 @@ const endpoint: EndpointConfig = (router, ctx) => {
         avatar_url: avatar_url,
       };
 
-      const loginOptions = {
-        claims: userData,
-        app_metadata: {
-          git_provider: site['git_provider'],
-          repo: site['repo'],
-          access_token: site['access_token'],
-          hide_commit_author: site['hide_commit_author'],
-        },
-      } as any;
-
-      let loginResult: LoginResult;
-      if (body.code) {
-        stage = 'refresh-token';
-        // Refreshing rotates the token in place, which would kill the dashboard session that was
-        // handed over as the PKCE code. Fork it into a separate session for the CMS instead.
-        const cmsToken = crypto.randomBytes(48).toString('base64url');
-        await ctx.database('directus_sessions').insert({
-          ...(await ctx.database.select('*').from('directus_sessions').where('token', body.code).first()),
-          token: cmsToken,
-          next_token: null,
-        });
-        loginResult = await auth.refresh(cmsToken, loginOptions);
-      } else if (body.username && body.password) {
-        stage = 'login';
-        loginResult = await auth.login(
-          DEFAULT_AUTH_PROVIDER,
-          { email: body.username, password: body.password },
-          loginOptions,
-        );
-      } else {
-        throw new InvalidPayloadError({ reason: 'Missing "username", "password" or "code" field.' });
+      stage = 'verify-site-access';
+      if (!(await isSiteMember(site, user['id']))) {
+        throw new InvalidPayloadError({ reason: "You don't have permission to access this site" });
       }
 
-      stage = 'verify-site-access';
-      await testSitePermissions(public_url, site['id'], loginResult.accessToken);
+      // No session: request-guards limits app_metadata tokens to GET /sites/:siteId/user.
+      const ttl = ctx.env['ACCESS_TOKEN_TTL'];
+      const accessToken = jwt.sign(
+        {
+          ...userData,
+          app_metadata: {
+            git_provider: site['git_provider'],
+            repo: site['repo'],
+            access_token: site['access_token'],
+            hide_commit_author: site['hide_commit_author'],
+          },
+          id: user['id'],
+          role: user['role'],
+          app_access: false,
+          admin_access: false,
+        },
+        getSecret(),
+        { expiresIn: ttl, issuer: 'directus' },
+      );
 
       ctx.logger.debug({ siteId, userId: user['id'] }, 'Issued access token');
       return res.json({
         ...userData,
         token_type: 'bearer',
-        access_token: loginResult.accessToken,
-        expires_in: loginResult.expires,
-        refresh_token: loginResult.refreshToken,
+        access_token: accessToken,
+        expires_in: getMilliseconds(ttl),
+        refresh_token: '',
         user_metadata: userData,
       });
     } catch (error) {
@@ -332,15 +361,10 @@ const endpoint: EndpointConfig = (router, ctx) => {
             return res.clearCookie(ctx.env['SESSION_COOKIE_NAME']).redirect(webUrl.href);
           }
         } catch {
-          // fall through to the direct CMS redirect
+          // fall through to the error below
         }
 
-        // Older clients that don't send redirect_uri: hand the code to the CMS directly
-        const cmsUrl = buildCmsRedirect(site['cms_url'], req.query['redirect_uri'], {
-          state: String(req.query['state']),
-          code: refreshToken,
-        });
-        return res.clearCookie(ctx.env['SESSION_COOKIE_NAME']).redirect(cmsUrl);
+        throw new InvalidPayloadError({ reason: 'Missing or invalid "redirect_uri" query parameter.' });
       } catch (error) {
         const [errMsg, errDesc] = (error as Error).message.split('.');
         const redirectUrl = buildCmsRedirect(site['cms_url'], req.query['redirect_uri'], {

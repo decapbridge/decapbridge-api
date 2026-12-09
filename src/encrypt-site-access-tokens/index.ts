@@ -1,4 +1,5 @@
 import type { HookConfig } from '@directus/extensions';
+import { InvalidPayloadError } from '@directus/errors';
 import crypto from 'crypto';
 
 
@@ -34,6 +35,18 @@ const hook: HookConfig = async ({ filter }, ctx) => {
     return payload;
   }
 
+  // A stored token must not be re-aimed at another repository; internal and admin writes are exempt.
+  const requireTokenWithRepo = (payload: any, _meta: any, { accountability }: any) => {
+    const changesRepo = 'repo' in payload || 'git_provider' in payload;
+    if (accountability && !accountability.admin && changesRepo && !payload.access_token) {
+      throw new InvalidPayloadError({
+        reason: 'Changing the repository or git provider requires entering the access token again',
+      });
+    }
+    return payload;
+  };
+
+  filter('sites.items.update', requireTokenWithRepo);
   filter('sites.items.create', encryptAccessToken);
   filter('sites.items.update', encryptAccessToken);
 };

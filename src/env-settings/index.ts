@@ -5,7 +5,10 @@ const settings = ['project_url', 'project_name', 'project_color'];
 
 const hook: HookConfig = async ({ init }, ctx) => {
   init('cli.after', async () => {
-    const payload: Record<string, string> = {};
+    const payload: Record<string, unknown> = {
+      public_registration: true,
+      public_registration_verify_email: ctx.env['PUBLIC_REGISTRATION_VERIFY_EMAIL'] === true,
+    };
     for (const key of settings) {
       const envKey = key.toUpperCase();
       if (ctx.env[envKey]) {
@@ -25,7 +28,6 @@ const hook: HookConfig = async ({ init }, ctx) => {
       }
     }
 
-    if (Object.keys(payload).length === 0) return;
     await settingsService.upsertSingleton(payload);
     ctx.logger.info(`Directus settings updated: ${Object.keys(payload).join(', ')}`);
   });

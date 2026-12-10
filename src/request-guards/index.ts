@@ -1,7 +1,8 @@
 import { defineHook } from '@directus/extensions-sdk';
 import jwt from 'jsonwebtoken';
+import { usersByEmail } from '../lib/users.js';
 
-export default defineHook(({ init }) => {
+export default defineHook(({ init }, { database }) => {
   // routes.before: the token is verified and req.accountability is set.
   init('routes.before', ({ app }: any) => {
     const forbidden = (res: any) =>
@@ -33,5 +34,15 @@ export default defineHook(({ init }) => {
 
     // MCP tools include update and delete by query.
     app.use('/mcp', adminOnly);
+
+    // Directus keeps the first password when an unverified address registers again.
+    app.post('/users/register', (req: any, _res: any, next: any) => {
+      const email = req.body?.email;
+      if (typeof email !== 'string') return next();
+      return usersByEmail(database, email)
+        .where({ status: 'unverified' })
+        .delete()
+        .then(() => next(), next);
+    });
   });
 });

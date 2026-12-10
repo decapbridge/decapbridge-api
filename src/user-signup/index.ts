@@ -1,9 +1,10 @@
 import type { HookConfig, HookExtensionContext } from '@directus/extensions';
 import type { RolesService, UsersService, FilesService } from '@directus/api/services/index';
 import type { User } from '@directus/types';
+import { usersByEmail } from '../lib/users.js';
 
 const SSO_AVATAR_TIMEOUT_MS = 3000;
-const SELF_SIGNUP_FIELDS = ['email', 'password', 'first_name', 'last_name', 'avatar'];
+const SELF_SIGNUP_FIELDS = ['email', 'password', 'first_name', 'last_name'];
 
 type SsoFilterMeta = {
   provider?: string;
@@ -70,7 +71,7 @@ const hook: HookConfig = async ({ filter, action }, ctx) => {
   const userRoleId = userRole?.['id'];
   if (userRoleId) {
     filter('users.create', (payload: any, _meta: any, context: any) => {
-      // Non-admin API callers, public signup included, choose only these fields.
+      // Non-admin API callers choose only these fields.
       const accountability = context?.accountability;
       const isUntrustedCaller = Boolean(accountability) && !accountability.admin;
       if (isUntrustedCaller) {
@@ -107,26 +108,29 @@ const hook: HookConfig = async ({ filter, action }, ctx) => {
         return;
       }
 
-      const [user] = await users.readByQuery({
-        filter: {
-          email: {
-            _eq: payload.email,
-          },
-        },
-        fields: ['id', 'email', 'first_name', 'last_name', 'avatar'],
-      });
+      const user = await usersByEmail(ctx.database, payload.email).first();
       if (!user) {
         console.error('User not found in "auth.update" filter.');
         return;
       }
 
-      // Only update these values if the user doesn't have anything already set.
-      // If the user already hase these details, keep the existing ones.
-      if (user['first_name']) {
-        payload.first_name = user['first_name'];
-      }
-      if (user['last_name']) {
-        payload.last_name = user['last_name'];
+      if (user['status'] === 'unverified') {
+        // The provider vouches for the address; whoever registered it may not own it.
+        Object.assign(payload, {
+          status: 'active',
+          password: null,
+          first_name: payload.first_name ?? null,
+          last_name: payload.last_name ?? null,
+        });
+      } else {
+        // Only update these values if the user doesn't have anything already set.
+        // If the user already hase these details, keep the existing ones.
+        if (user['first_name']) {
+          payload.first_name = user['first_name'];
+        }
+        if (user['last_name']) {
+          payload.last_name = user['last_name'];
+        }
       }
 
       const sso = extractGooglePicture(meta);

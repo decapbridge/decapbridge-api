@@ -17,6 +17,7 @@ import { getSimpleHash } from '@directus/utils';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { parse, stringify } from 'qs';
+import { usersByEmail } from '../lib/users.js';
 
 const FREE_COLLABORATORS_LIMIT = 10;
 
@@ -39,21 +40,6 @@ const inviteTokenMatches = (stored: unknown, presented: string): boolean => {
   if (typeof stored !== 'string' || !stored) return false;
   if (stored.startsWith(INVITE_HASH_PREFIX)) return safeEqual(stored, INVITE_HASH_PREFIX + sha256Hex(presented));
   return safeEqual(stored, presented);
-};
-
-const fetchUserByEmail = async (users: UsersService, userEmail: string): Promise<User | undefined> => {
-  const results = await users.readByQuery({
-    filter: {
-      email: {
-        _icontains: userEmail, // Directus doesn't have _ieq
-      },
-    },
-  });
-  // _icontains is a substring match, so filter to exact (case-insensitive) matches
-  const foundUser = (results as User[]).find(
-    (u) => u.email?.toLowerCase() === userEmail.toLowerCase()
-  );
-  return foundUser;
 };
 
 // gotrue posts the /token body as application/x-www-form-urlencoded, which Directus's global
@@ -460,7 +446,7 @@ const endpoint: EndpointConfig = (router, ctx) => {
       }
 
       stage = 'resolve-invited-user';
-      let invitedUser = await fetchUserByEmail(users, email);
+      let invitedUser = await usersByEmail(ctx.database, email).first();
 
       if (!invitedUser) {
         await users.createOne({
@@ -468,9 +454,17 @@ const endpoint: EndpointConfig = (router, ctx) => {
           first_name,
           last_name,
         });
+      } else if (invitedUser.status === 'unverified') {
+        // The invite goes to the mailbox; whoever registered the address may not own it.
+        await users.updateOne(invitedUser.id, {
+          status: 'active',
+          password: null,
+          first_name: first_name ?? null,
+          last_name: last_name ?? null,
+        });
       }
 
-      invitedUser = await fetchUserByEmail(users, email);
+      invitedUser = await usersByEmail(ctx.database, email).first();
       if (!invitedUser) {
         throw new Error('Could not create user.');
       }
@@ -699,7 +693,7 @@ const endpoint: EndpointConfig = (router, ctx) => {
         throw new InvalidPayloadError({ reason: 'Only the site owner can transfer ownership' });
       }
 
-      const recipient = await fetchUserByEmail(users, email);
+      const recipient = await usersByEmail(ctx.database, email).first();
       if (!recipient) {
         throw new InvalidPayloadError({ reason: 'No user found with that email' });
       }

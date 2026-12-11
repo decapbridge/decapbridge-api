@@ -26,6 +26,8 @@ export default defineHook(({ init }, { database }) => {
       return isQueryWrite && !req.accountability?.admin ? forbidden(res) : next();
     });
 
+    app.use('/files', (req: any, res: any, next: any) => (req.accountability?.user ? next() : forbidden(res)));
+
     // Regular users never import by URL; SSO avatars call FilesService directly.
     app.post('/files/import', adminOnly);
 

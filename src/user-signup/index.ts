@@ -25,7 +25,6 @@ const upsizeGooglePictureUrl = (url: string): string => url.replace(/=s\d+-c$/, 
 
 const importSsoAvatar = async (
   pictureUrl: string,
-  identifier: string,
   uploadedBy: string | null,
   ctx: HookExtensionContext,
 ): Promise<string | null> => {
@@ -33,10 +32,9 @@ const importSsoAvatar = async (
   try {
     const schema = await ctx.getSchema();
     const filesService = new (ctx.services.FilesService as typeof FilesService)({ schema });
-    const safeId = identifier.replace(/[^a-zA-Z0-9.@_-]+/g, '_');
     const body = {
-      filename_download: `sso-avatar-${safeId}.jpg`,
-      title: `SSO avatar (${identifier})`,
+      filename_download: 'sso-avatar.jpg',
+      title: 'SSO avatar',
       ...(uploadedBy && { uploaded_by: uploadedBy }),
     };
     const fileId = await Promise.race([
@@ -135,7 +133,7 @@ const hook: HookConfig = async ({ filter, action }, ctx) => {
 
       const sso = extractGooglePicture(meta);
       if (sso && !user['avatar']) {
-        const fileId = await importSsoAvatar(sso.picture, sso.identifier, user['id'] as string, ctx);
+        const fileId = await importSsoAvatar(sso.picture, user['id'] as string, ctx);
         if (fileId) {
           payload.avatar = fileId as unknown as User['avatar'];
         }
@@ -148,7 +146,7 @@ const hook: HookConfig = async ({ filter, action }, ctx) => {
   filter<Partial<User>>('auth.create', async (payload, meta) => {
     const sso = extractGooglePicture(meta);
     if (sso) {
-      const fileId = await importSsoAvatar(sso.picture, sso.identifier, null, ctx);
+      const fileId = await importSsoAvatar(sso.picture, null, ctx);
       if (fileId) {
         payload.avatar = fileId as unknown as User['avatar'];
       }

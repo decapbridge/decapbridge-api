@@ -566,6 +566,7 @@ const endpoint: EndpointConfig = (router, ctx) => {
     const users = new (ctx.services.UsersService as typeof UsersService)({ schema });
     const collaborators = new (ctx.services.ItemsService as typeof ItemsService)('sites_directus_users', { schema });
     const settings = new (ctx.services.SettingsService as typeof SettingsService)({ schema });
+    const { project_url } = await settings.readSingleton({});
     const siteId = req.params['siteId'];
     let stage = 'load-site';
 
@@ -597,6 +598,11 @@ const endpoint: EndpointConfig = (router, ctx) => {
         },
       });
       const storedInviteToken = collaboratorRecord?.['invite_token'];
+      const needsToSetPassword = site['auth_type'] === 'classic' && !user.password;
+      if (collaboratorRecord && !storedInviteToken && !needsToSetPassword) {
+        // A used link still takes a collaborator who can log in to the CMS.
+        return res.redirect(site['cms_url']);
+      }
       if (!collaboratorRecord || !inviteTokenMatches(storedInviteToken, token)) {
         throw new InvalidPayloadError({ reason: 'Invalid or expired invite token' });
       }
@@ -605,11 +611,8 @@ const endpoint: EndpointConfig = (router, ctx) => {
       let redirectUrl = site['cms_url'];
 
       const isFirstLogin = user.provider === 'default' && !user.password;
-      const needsToSetPassword = site['auth_type'] === 'classic' && !user.password;
 
       if (isFirstLogin || needsToSetPassword) {
-        const { project_url } = await settings.readSingleton({});
-
         // Set-password from an invite needs an emailed link or a never-used account;
         // everyone else gets the reset email.
         stage = 'authorize-set-password';
@@ -655,7 +658,8 @@ const endpoint: EndpointConfig = (router, ctx) => {
 
       return res.redirect(redirectUrl);
     } catch (error) {
-      return sendError(res, error, { route: 'join', siteId, stage });
+      const redirectUrl = `${project_url}/auth/login?error=${encodeURIComponent('This invite link is no longer valid.')}`;
+      return sendRedirectError(res, error, redirectUrl, { route: 'join', siteId, stage });
     }
   });
 

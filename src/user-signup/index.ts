@@ -20,7 +20,7 @@ const extractGooglePicture = (meta: unknown): { identifier: string; picture: str
   return { identifier: m.identifier, picture };
 };
 
-// Google profile URLs end in `=s96-c`; bump to s256 for crisper rendering.
+// Google profile picture URLs end in the size, `=s96-c`.
 const upsizeGooglePictureUrl = (url: string): string => url.replace(/=s\d+-c$/, '=s256-c');
 
 const importSsoAvatar = async (
@@ -84,7 +84,7 @@ const hook: HookConfig = async ({ filter, action }, ctx) => {
       return {
         ...payload,
         role: userRoleId,
-        // Allow SSO for all users based on their email
+        // SSO logins find the account by external_identifier.
         external_identifier: payload.email,
       };
     });
@@ -121,8 +121,7 @@ const hook: HookConfig = async ({ filter, action }, ctx) => {
           last_name: payload.last_name ?? null,
         });
       } else {
-        // Only update these values if the user doesn't have anything already set.
-        // If the user already hase these details, keep the existing ones.
+        // The provider's name fills an empty name only.
         if (user['first_name']) {
           payload.first_name = user['first_name'];
         }

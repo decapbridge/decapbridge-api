@@ -3,7 +3,7 @@ import type { HookConfig } from '@directus/extensions';
 import type { Query } from '@directus/types';
 import type { ItemsService, ImportService, ExportService } from '@directus/api/services/index';
 
-// Order matters, could have foreign key issues
+// In import order: each table follows the ones its foreign keys point to.
 const queries: Record<string, Query> = {
   directus_policies: {
     filter: {

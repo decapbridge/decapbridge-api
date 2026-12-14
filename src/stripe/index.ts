@@ -79,11 +79,6 @@ const endpoint: EndpointConfig = async (router, ctx) => {
 
       if (price?.type === 'one_time') {
         sessionCreateParams.invoice_creation = { enabled: true };
-
-        // TODO: Probably not needed...
-        //   sessionCreateParams.payment_intent_data = {
-        //     setup_future_usage: 'off_session',
-        //   };
       }
 
       const session = await stripe.checkout.sessions.create(sessionCreateParams);
@@ -172,15 +167,13 @@ const endpoint: EndpointConfig = async (router, ctx) => {
     throw new InvalidPayloadError({ reason: 'Customer not found in users table.' });
   };
 
-  // To test these:
-  // stripe listen --events customer.created,checkout.session.completed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,customer.subscription.trial_will_end --forward-to http://localhost:8055/stripe/webhook
+  // To test: stripe listen --events customer.created,checkout.session.completed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,customer.subscription.trial_will_end --forward-to http://localhost:8055/stripe/webhook
   router.post('/webhook', async (req, res) => {
     try {
       console.log('req.body', req.body);
       let event = req.body;
 
       if (stripeWhSecret) {
-        // Get the signature sent by Stripe
         const signature = String(req.headers['stripe-signature']);
         try {
           event = stripe.webhooks.constructEvent(event, signature, stripeWhSecret);
@@ -192,7 +185,6 @@ const endpoint: EndpointConfig = async (router, ctx) => {
 
       console.log(`Received stripe event: ${event.type}`);
 
-      // Handle the event
       switch (event.type) {
         case 'customer.created':
           const customer = event.data.object;
@@ -271,10 +263,8 @@ const endpoint: EndpointConfig = async (router, ctx) => {
           break;
 
         default:
-          // Unexpected event type
           return res.send('Event not handled.');
       }
-      // Return a 200 response to acknowledge receipt of the event
       return res.send('OK');
     } catch (error) {
       console.info(`/stripe/webhook error: ${error}`);

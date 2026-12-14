@@ -42,10 +42,8 @@ const inviteTokenMatches = (stored: unknown, presented: string): boolean => {
   return safeEqual(stored, presented);
 };
 
-// gotrue posts the /token body as application/x-www-form-urlencoded, which Directus's global
-// express.json() leaves unparsed. We must read the raw stream ourselves — but a synchronous
-// req.read() returns null when the body isn't buffered yet, intermittently dropping the payload.
-// Await the stream instead so the body is read reliably every time.
+// gotrue posts the /token body as application/x-www-form-urlencoded, which Directus leaves
+// unparsed. A synchronous req.read() returns null while the body is still arriving.
 const readRawBody = (req: any): Promise<string> =>
   new Promise((resolve, reject) => {
     if (req.readableEnded) {
@@ -59,10 +57,8 @@ const readRawBody = (req: any): Promise<string> =>
   });
 
 
-// Build the redirect back to the CMS after SSO. Prefer the redirect_uri the CMS itself sent
-// (Decap's own origin+pathname), but only when it matches the stored cms_url's origin, to
-// avoid an open redirect. Use the URL API so query params land before any #fragment in
-// cms_url (e.g. "https://site.com/admin/#/") -- Decap only reads location.search.
+// The CMS's own redirect_uri wins only when it shares cms_url's origin. Query params go
+// before any #fragment in cms_url ("https://site.com/admin/#/"): Decap reads location.search.
 const buildCmsRedirect = (cmsUrl: string, requestedUri: unknown, params: Record<string, string>) => {
   try {
     let url = new URL(cmsUrl);
@@ -81,7 +77,7 @@ const buildCmsRedirect = (cmsUrl: string, requestedUri: unknown, params: Record<
     }
     return url.href;
   } catch {
-    // cms_url isn't a valid URL -- fall back to the legacy concatenation
+    // cms_url is not a valid URL
     return `${cmsUrl}?${new URLSearchParams(params)}`;
   }
 };
@@ -101,8 +97,7 @@ const testSitePermissions = async (public_url: string, siteId: string, token: st
 const endpoint: EndpointConfig = (router, ctx) => {
   const public_url = ctx.env['PUBLIC_URL'];
 
-  // Shared error handling. Logs at debug so the failing `stage` surfaces under LOG_LEVEL=debug
-  // without adding noise at the default level, then responds in the route's native format.
+  // Logged at debug: most failures here are expected, such as a wrong password or a stale link.
   type ErrorLog = { route: string; siteId?: string; stage?: string };
 
   const sendError = (res: any, error: unknown, log: ErrorLog) => {
@@ -113,8 +108,6 @@ const endpoint: EndpointConfig = (router, ctx) => {
     return res.status(500).json({ error: (error as Error).name, error_description: (error as Error).message });
   };
 
-  // For the auth-redirect routes (pkce, sso-callback): log the failure, then bounce the
-  // browser to a URL the caller computes (login page or CMS, with the error in the query string).
   const sendRedirectError = (res: any, error: unknown, redirectUrl: string, log: ErrorLog) => {
     ctx.logger.debug({ ...log, err: error }, `${log.route} failed`);
     return res.redirect(redirectUrl);
@@ -154,11 +147,9 @@ const endpoint: EndpointConfig = (router, ctx) => {
     const sites = new (ctx.services.ItemsService as typeof ItemsService)('sites', { schema });
     const siteId = req.params['siteId'];
 
-    // Tracks how far token issuance progressed, so failures can be pinpointed at LOG_LEVEL=debug.
     let stage = 'parse-body';
 
     try {
-      // Prefer a body Directus already parsed (JSON); otherwise read the urlencoded gotrue payload.
       const body: any =
         req.body && Object.keys(req.body).length ? req.body : parse(await readRawBody(req));
       const grantType = body.code ? 'code' : body.username && body.password ? 'password' : 'unknown';
@@ -297,7 +288,6 @@ const endpoint: EndpointConfig = (router, ctx) => {
 
     try {
       if (req.query['reason']) {
-        // TODO there's missing params in the URL here...
         return res.redirect(`${project_url}/auth/login?error=${req.query['reason']}`);
       }
 
@@ -316,7 +306,7 @@ const endpoint: EndpointConfig = (router, ctx) => {
 
         await testSitePermissions(public_url, site['id'], token);
 
-        // Exchange cookie for jwt
+        // The session cookie is a JWT whose `session` claim is the refresh token.
         stage = 'verify-jwt';
         if (!isDirectusJWT(token)) {
           throw new InvalidTokenError();
@@ -327,13 +317,9 @@ const endpoint: EndpointConfig = (router, ctx) => {
           throw new InvalidTokenError();
         }
 
-        // TODO: Remove the token from the session?
-
-        // Route the handoff through the web app instead of straight to the CMS: the web
-        // /auth/sso-callback page consumes the code and seeds a persistent dashboard session
-        // (SSO otherwise leaves no client-side session behind, forcing a full SSO round-trip
-        // on every CMS visit), then forwards to the PKCE login page, whose normal handoff
-        // delivers a fresh code to the CMS.
+        // Hand off through the web app, not straight to the CMS: its /auth/sso-callback page
+        // turns the code into a dashboard session, which SSO alone leaves the browser without,
+        // then the PKCE login page delivers a fresh code to the CMS.
         try {
           const requestedUri = req.query['redirect_uri'];
           if (typeof requestedUri === 'string' && requestedUri) {
@@ -484,7 +470,6 @@ const endpoint: EndpointConfig = (router, ctx) => {
         throw new InvalidPayloadError({ reason: 'User was already invited' });
       }
 
-      // Enforce free account collaborator limit
       stage = 'enforce-limit';
       const siteOwner = await users.readOne(site['user_created'], { fields: ['stripe_subscription_status'] });
       if (siteOwner['stripe_subscription_status'] !== 'active') {
@@ -589,7 +574,6 @@ const endpoint: EndpointConfig = (router, ctx) => {
         throw new InvalidPayloadError({ reason: 'User does not exist' });
       }
 
-      // Validate and clear the invite token
       stage = 'validate-invite-token';
       const [collaboratorRecord] = await collaborators.readByQuery({
         filter: {

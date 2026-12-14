@@ -6,20 +6,20 @@ import crypto from 'crypto';
 
 const hook: HookConfig = async ({ filter }, ctx) => {
 
-  // 32-byte key for AES-256
+  // The gateway decrypts with the same key and layout: SECRET padded to 32 bytes;
+  // base64 of iv (12 bytes) + ciphertext + auth tag (16 bytes).
   const keyStr = ctx.env['SECRET'].padEnd(32, '\0');
   const key = Buffer.from(keyStr, 'utf8');
 
   function encrypt(text: string) {
-    const iv = crypto.randomBytes(12); // 12-byte IV for GCM
+    const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
 
     let encrypted = cipher.update(text, 'utf8', 'base64');
     encrypted += cipher.final('base64');
 
-    const authTag = cipher.getAuthTag(); // 16-byte auth tag
+    const authTag = cipher.getAuthTag();
 
-    // Concatenate IV + Ciphertext + Auth Tag and encode as base64
     encrypted = Buffer.concat([iv, Buffer.from(encrypted, 'base64'), authTag]).toString('base64');
 
     return `encrypted_${encrypted}`

@@ -8,6 +8,8 @@ const hook: HookConfig = async ({ init }, ctx) => {
     const payload: Record<string, unknown> = {
       public_registration: true,
       public_registration_verify_email: ctx.env['PUBLIC_REGISTRATION_VERIFY_EMAIL'] === true,
+      // Presets only: a free-form resize has no cap on its output size (GHSA-7vcx-mhxq-9j96).
+      storage_asset_transform: 'none',
     };
     for (const key of settings) {
       const envKey = key.toUpperCase();

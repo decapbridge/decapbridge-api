@@ -38,12 +38,13 @@ build__package() {
   sed 's/extensions\/custom-extensions\/dist/dist/g' package.json > extensions/custom-extensions/package.json
 }
 build__jwt_auth_mods() {
-  auth_file="./node_modules/@directus/api/dist/services/authentication.js"
-  if ! grep -q "options?\.app_metadata" "$auth_file"; then
-    sed -i'.bak' '/tokenPayload = {/s/$/ ...options?.claims, app_metadata: options?.app_metadata,/' "$auth_file"
+  services="./node_modules/@directus/api/dist/services"
+  # An account is not tied to one login provider.
+  if ! grep -q "&& false" "$services/authentication.js"; then
+    sed -i'.bak' 's/!== providerName/!== providerName \&\& false/' "$services/authentication.js"
   fi
-  if ! grep -q "&& false" "$auth_file"; then
-    sed -i'.bak' 's/!== providerName/!== providerName \&\& false/' "$auth_file"
+  if ! grep -q "&& false" "$services/users.js"; then
+    sed -i'.bak' 's/user\.provider !== DEFAULT_AUTH_PROVIDER/user.provider !== DEFAULT_AUTH_PROVIDER \&\& false/' "$services/users.js"
   fi
 }
 
@@ -109,6 +110,8 @@ start() {
   export STORAGE_LOCAL_ROOT="./uploads"
   export FILES_MIME_TYPE_ALLOW_LIST="image/png,image/jpeg,image/gif,image/webp"
   export ROOT_REDIRECT="false"
+  export AI_ENABLED="false"
+  export TELEMETRY="false"
   if [ "$PUBLIC_URL" != "https://auth.decapbridge.com" ]; then
     export SERVE_APP="false"
   fi

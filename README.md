@@ -52,7 +52,7 @@ First check you're using the right node version
 
 ```sh
 npm update
-npm install directus@latest
+npm install directus@11
 npm exec directus database migrate:latest
 run config:snapshot
 ```

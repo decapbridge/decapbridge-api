@@ -25,8 +25,12 @@ const hook: HookConfig = async ({ init }, ctx) => {
       const current = await settingsService.readSingleton({});
       if (!current['project_logo']) {
         const filesService = new (ctx.services.FilesService as typeof FilesService)({ schema });
-        const fileId = await filesService.importOne(ctx.env['PROJECT_LOGO'], { title: 'Project Logo' });
-        payload['project_logo'] = String(fileId);
+        try {
+          const fileId = await filesService.importOne(ctx.env['PROJECT_LOGO'], { title: 'Project Logo' });
+          payload['project_logo'] = String(fileId);
+        } catch (err) {
+          ctx.logger.warn(`Project logo not imported: ${(err as Error).message}`);
+        }
       }
     }
 

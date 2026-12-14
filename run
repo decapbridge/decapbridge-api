@@ -107,6 +107,7 @@ start() {
   export STORAGE_LOCATIONS="local"
   export STORAGE_LOCAL_DRIVER="local"
   export STORAGE_LOCAL_ROOT="./uploads"
+  export FILES_MIME_TYPE_ALLOW_LIST="image/png,image/jpeg,image/gif,image/webp"
   export ROOT_REDIRECT="false"
   if [ "$PUBLIC_URL" != "https://auth.decapbridge.com" ]; then
     export SERVE_APP="false"

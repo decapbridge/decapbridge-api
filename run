@@ -146,8 +146,6 @@ $(__commands | column -t -s "$tab" | awk '{print "  "$0}')
 
 export CORS_ENABLED="true"
 export CORS_ORIGIN="true"
-export ADMIN_EMAIL="admin@decapbridge.com"
-export ADMIN_PASSWORD="$SECRET"
 export DB_CLIENT="pg"
 export EXTENSIONS_PATH="./extensions"
 export STORAGE_LOCATIONS="local"
@@ -159,6 +157,10 @@ export ROOT_REDIRECT="false"
 export AI_ENABLED="false"
 export TELEMETRY="false"
 export CROSS_ORIGIN_OPENER_POLICY_ENABLED="false"
+
+# The role and permission import fails on a database without an admin user.
+export ADMIN_EMAIL="${ADMIN_EMAIL:-admin@example.com}"
+export ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
 
 command="$(echo "$@" | tr ':' '_')"
 

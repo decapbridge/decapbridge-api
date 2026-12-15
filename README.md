@@ -20,7 +20,7 @@ cd decapbridge-api
 npm install
 cp .env.example .env
 run config:apply
-run directus users passwd --email admin@email.com --password xxxxxx
+run directus users passwd --email admin@example.com --password xxxxxx
 run help
 ```
 

@@ -162,6 +162,34 @@ export CROSS_ORIGIN_OPENER_POLICY_ENABLED="false"
 export ADMIN_EMAIL="${ADMIN_EMAIL:-admin@example.com}"
 export ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(openssl rand -hex 32)}"
 
+export ACCESS_TOKEN_TTL="${ACCESS_TOKEN_TTL:-24h}"
+export FILES_MAX_UPLOAD_SIZE="${FILES_MAX_UPLOAD_SIZE:-500kb}"
+
+if [ -n "$PROJECT_URL" ]; then
+  web_url="${PROJECT_URL%/}"
+  export PASSWORD_RESET_URL_ALLOW_LIST="${PASSWORD_RESET_URL_ALLOW_LIST:-$web_url/auth/password/reset,$web_url/auth/finalize}"
+  export USER_REGISTER_URL_ALLOW_LIST="${USER_REGISTER_URL_ALLOW_LIST:-$web_url/auth/login}"
+fi
+
+case "$PUBLIC_URL" in
+  https://*)
+    export SESSION_COOKIE_SECURE="true"
+    export REFRESH_TOKEN_COOKIE_SECURE="true"
+    export AUTH_GOOGLE_COOKIE_SECURE="true"
+    export AUTH_MICROSOFT_COOKIE_SECURE="true"
+    ;;
+esac
+
+export AUTH_GOOGLE_DRIVER="${AUTH_GOOGLE_DRIVER:-openid}"
+export AUTH_GOOGLE_ISSUER_URL="${AUTH_GOOGLE_ISSUER_URL:-https://accounts.google.com/.well-known/openid-configuration}"
+export AUTH_GOOGLE_IDENTIFIER_KEY="${AUTH_GOOGLE_IDENTIFIER_KEY:-email}"
+export AUTH_GOOGLE_SYNC_USER_INFO="${AUTH_GOOGLE_SYNC_USER_INFO:-true}"
+export AUTH_GOOGLE_ALLOW_PUBLIC_REGISTRATION="${AUTH_GOOGLE_ALLOW_PUBLIC_REGISTRATION:-true}"
+export AUTH_MICROSOFT_DRIVER="${AUTH_MICROSOFT_DRIVER:-openid}"
+export AUTH_MICROSOFT_IDENTIFIER_KEY="${AUTH_MICROSOFT_IDENTIFIER_KEY:-email}"
+export AUTH_MICROSOFT_SYNC_USER_INFO="${AUTH_MICROSOFT_SYNC_USER_INFO:-true}"
+export AUTH_MICROSOFT_ALLOW_PUBLIC_REGISTRATION="${AUTH_MICROSOFT_ALLOW_PUBLIC_REGISTRATION:-true}"
+
 command="$(echo "$@" | tr ':' '_')"
 
 if [ -z "$command" ]; then

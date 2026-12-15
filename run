@@ -113,6 +113,7 @@ start() {
   export ROOT_REDIRECT="false"
   export AI_ENABLED="false"
   export TELEMETRY="false"
+  export CROSS_ORIGIN_OPENER_POLICY_ENABLED="false"
   if [ "$PUBLIC_URL" != "https://auth.decapbridge.com" ]; then
     export SERVE_APP="false"
   fi
